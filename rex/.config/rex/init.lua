@@ -226,7 +226,8 @@ rex.action({
 -- ============================================================================
 -- Sessions: Rex's built-in session management
 --   cmd+n            New Project Session: a Rex picker of ~/projects (or type
---                    a name), then nvim left 75% + two shells right 25%
+--                    a name), then window 1: nvim, window 2: a shell
+--                    ("Close a session…" there closes the one you pick)
 --   cmd+k            Rex session switcher (its "New Session" uses the flow below)
 --   cmd+ctrl+n       Rex's plain New Session. ~/bin/rex-session-init, run from
 --                    ~/.zshrc when a shell is the only pane of a new session,
@@ -236,7 +237,7 @@ rex.action({
 -- New project session (cmd+n): pick a directory in ~/projects or type a name
 -- (a plain name means ~/projects/NAME, ~/... and /... are used as they are;
 -- a missing directory is created), then open a session named after it:
---   left 75%: nvim   right 25%: two stacked shells
+--   window 1: nvim (full size)   window 2: a shell
 -- `rex do new_session dir=NAME` does the same without the prompt.
 -- With here=true it lays out the calling session instead of making a new one
 -- and leaves starting nvim to the caller: ~/bin/rex-session-init runs it this
@@ -257,12 +258,27 @@ local function list_sessions()
   return (r and r.sessions) or {}
 end
 
--- The session Rex opens at launch (or "New Session"): one window, one shell.
+-- The name a session was given by new_session or the zsh naming hook
+-- (~/.zshrc), from ~/.cache/rex/session-names/<id>; nil when it has none.
+local function session_mark(session_id)
+  local id = session_id:gsub("^session:", "")
+  local r = rex.exec({ "/bin/cat", HOME .. "/.cache/rex/session-names/" .. id }, { timeout = 2 })
+  if not (r and r.ok) then return nil end
+  return (r.stdout or ""):match("^[^\n]*")
+end
+
+-- The session Rex opens at launch (or "New Session"): one window, one shell,
+-- and not named after a project. A project session you trimmed down to one
+-- pane (nvim alone, say) is never blank, so switching away never closes it.
 local function is_blank_session(session_id)
   local v = session_id and rex.call("session.view", { session_id = session_id })
   local w = v and v.windows
-  return w ~= nil and #w == 1 and w[1].layers and #w[1].layers == 1
-    and w[1].layers[1].layout and w[1].layers[1].layout.block_id ~= nil
+  if not (w ~= nil and #w == 1 and w[1].layers and #w[1].layers == 1
+    and w[1].layers[1].layout and w[1].layers[1].layout.block_id ~= nil) then
+    return false
+  end
+  local mark = session_mark(session_id)
+  return mark == nil or mark == HOME:match("([^/]+)$")
 end
 
 local function resolve_dir(name)
@@ -273,6 +289,23 @@ local function resolve_dir(name)
   if name:sub(1, 1) == "/" then return name end
   return HOME .. "/projects/" .. name
 end
+
+-- cmd+l (a tap of left shift, via Karabiner) and C-b L: the session you
+-- were in before this one. Rex's client.navigate.back steps through pane focus,
+-- so it can stop in another pane of the same session; this skips to the last
+-- block focused in any other session and shows that session.
+rex.action({
+  name = "last_session",
+  title = "Go to Last Session",
+  run = function(ctx)
+    local r = rex.call("focus_history.reverse", ctx.session_id and { not_session_id = ctx.session_id } or {})
+    if r and r.reversed and r.session_id then
+      rex.client.queue("session.select", { session_id = r.session_id })
+    else
+      rex.client.queue("client.navigate.back")
+    end
+  end,
+})
 
 -- cmd+1..9: go to the Nth open session (the numbers shown in the cmd+n list)
 rex.action({
@@ -288,33 +321,46 @@ rex.action({
 rex.action({
   name = "new_session",
   title = "New Project Session",
-  description = "Pick or type a project directory and open nvim with two shells beside it",
+  description = "Pick or type a project directory and open nvim in one window and a shell in another",
   keywords = "project session new directory folder nvim",
   args = { dir = "string?", here = "boolean?" },
   run = function(ctx, args)
     local dir = args.dir and resolve_dir(args.dir)
     if not dir then
-      -- open sessions first (numbered like cmd+1..9), then ~/projects
+      local choice, why
+      -- "Close a session…" closes the one you pick, then this picker comes back
+      repeat
+      -- open sessions first (● and numbered like cmd+1..9), then the
+      -- projects that have no open session; picking an open one switches to it
       local items = {}
+      local open = {}
       for i, s in ipairs(list_sessions()) do
+        open[s.label] = true
         if not (args.here and s.session_id == ctx.session_id) then
           local key = i <= 9 and ("⌘" .. i) or nil
-          local current = (not args.here and s.session_id == ctx.session_id) and "current" or nil
+          local current = (not args.here and s.session_id == ctx.session_id)
           table.insert(items, {
             id = s.session_id,
-            title = s.label,
-            subtitle = "open session",
+            title = "● " .. s.label,
+            subtitle = current and "open · current session" or "open session",
             icon = "terminal",
-            detail = current and key and (key .. "  current") or current or key,
+            detail = current and key and (key .. "  current") or (current and "current") or key,
           })
         end
       end
-      table.insert(items, { id = HOME .. "/.dotfiles", title = ".dotfiles", subtitle = "~/.dotfiles", icon = "gear" })
+      if not open[".dotfiles"] then
+        table.insert(items, { id = HOME .. "/.dotfiles", title = ".dotfiles", subtitle = "~/.dotfiles", icon = "gear" })
+      end
+      if next(open) ~= nil then
+        table.insert(items, { id = "close_one", title = "Close a session…", subtitle = "pick which one to close", icon = "star" })
+      end
       table.insert(items, { id = "close_all", title = "Close all sessions", subtitle = "asks first", icon = "star" })
       for _, path in ipairs(project_dirs()) do
-        table.insert(items, { id = path, title = path:match("([^/]+)$"), icon = "folder" })
+        local title = path:match("([^/]+)$")
+        if not open[title] then
+          table.insert(items, { id = path, title = title, icon = "folder" })
+        end
       end
-      local choice, why
       -- at app launch the shell can ask before the window is ready for prompts
       for _ = 1, 20 do
         choice, why = rex.ui.pick({
@@ -351,7 +397,42 @@ rex.action({
         if ctx.session_id then rex.call("session.destroy", { session_id = ctx.session_id }) end
         return { closed = #sessions }
       end
+      if choice == "close_one" then
+        local list = {}
+        for _, sess in ipairs(list_sessions()) do
+          if not (args.here and sess.session_id == ctx.session_id) then
+            local current = sess.session_id == ctx.session_id
+            table.insert(list, {
+              id = sess.session_id,
+              title = sess.label,
+              subtitle = current and "current session" or nil,
+              icon = "terminal",
+            })
+          end
+        end
+        local victim = rex.ui.pick({
+          title = "Close which session?",
+          placeholder = "The session you pick is closed (Esc goes back)",
+          confirm = "Close",
+          items = list,
+        })
+        if type(victim) == "string" and victim == ctx.session_id then
+          -- closing the session this runs in ends the action: switch first
+          for _, sess in ipairs(list_sessions()) do
+            if sess.session_id ~= ctx.session_id then
+              rex.client.queue("session.select", { session_id = sess.session_id })
+              break
+            end
+          end
+          rex.call("session.destroy", { session_id = ctx.session_id })
+          return { closed = victim }
+        elseif type(victim) == "string" and victim:match("^session:") then
+          rex.call("session.destroy", { session_id = victim })
+        end
+      end
+      until choice ~= "close_one"
       if type(choice) == "string" and choice:match("^session:") then
+        if choice == ctx.session_id then return { session_id = choice } end
         rex.client.queue("session.select", { session_id = choice })
         if ctx.session_id and (args.here or is_blank_session(ctx.session_id)) then
           -- the empty session Rex opened is not needed
@@ -369,11 +450,13 @@ rex.action({
     end
     local name = dir:match("([^/]+)$") or dir
 
-    -- a session for this directory is already open: go there instead
+    -- a session with this name is already open: go there instead of
+    -- making a second one (it may be the one this ran from: stay there)
     for _, sess in ipairs(list_sessions()) do
-      if sess.label == name and sess.session_id ~= ctx.session_id then
+      if sess.label == name and not (args.here and sess.session_id == ctx.session_id) then
+        if sess.session_id == ctx.session_id then return { session_id = sess.session_id } end
         rex.client.queue("session.select", { session_id = sess.session_id })
-        if args.here or is_blank_session(ctx.session_id) then
+        if ctx.session_id and (args.here or is_blank_session(ctx.session_id)) then
           rex.call("session.destroy", { session_id = ctx.session_id })
         end
         return { session_id = sess.session_id }
@@ -398,9 +481,8 @@ rex.action({
       if window then
         rex.call("session.set_window_label", { session_id = sid, window_id = window.window_id, label = name })
       end
-      local ok, err = rex.call("session.new_split", {
-        session_id = sid, anchor_id = ctx.block_id, direction = "horizontal", side = "after",
-        ratio = 0.75, layout = rex.layout.vertical(0.5, shell({}), shell({})),
+      local ok, err = rex.call("session.new_window", {
+        session_id = sid, window_label = "shell", focus = false, layout = shell({}),
       })
       if not ok then error("new_session: " .. tostring(err), 0) end
       mark_named(sid)
@@ -408,14 +490,16 @@ rex.action({
     end
     local r, err = rex.call("session.create", {
       label = name,
-      initial_windows = { {
-        window_label = name,
-        -- nvim is typed into a login shell so it gets your PATH and env;
-        -- nvim-pane (~/.zshrc) clears the scrollback first: no Rex scrollbar
-        -- (the leading space keeps it out of the shell history)
-        layout = rex.layout.horizontal(0.75, shell({ initial_input = " nvim-pane\n" }),
-          rex.layout.vertical(0.5, shell({}), shell({}))),
-      } },
+      initial_windows = {
+        {
+          window_label = name,
+          -- nvim is typed into a login shell so it gets your PATH and env;
+          -- nvim-pane (~/.zshrc) clears the scrollback first: no Rex scrollbar
+          -- (the leading space keeps it out of the shell history)
+          layout = shell({ initial_input = " nvim-pane\n" }),
+        },
+        { window_label = "shell", layout = shell({}) },
+      },
     })
     if not r then error("new_session: " .. tostring(err), 0) end
     mark_named(r.session_id)
@@ -562,7 +646,7 @@ rex.bind(P .. ">shift+7", "client.tab.close")
 rex.bind(P .. ">x", "pane.close")
 
 -- tmux.conf: bind L (last session)
-rex.bind(P .. ">shift+l", "client.navigate.back")
+rex.bind(P .. ">shift+l", "last_session")
 
 -- tmux.conf: bind-key s run-shell -b tmux-switch-pane.sh
 -- Rex's Go to Anything lists every session, tab and pane.
@@ -657,9 +741,8 @@ rex.bind("cmd+alt+left", "client.tab.previous")                 -- C-b p
 rex.bind("cmd+alt+right", "client.tab.next")                     -- C-b n
 -- cmd+k: Rex's session switcher (Rex default, not rebound)
 rex.bind("cmd+shift+k", "close_sessions")                         -- pick sessions to close
-rex.bind("cmd+w", "session.close")                                -- close this session (cmd+k, pick, enter, cmd+w)
 rex.bind("cmd+ctrl+n", "session.new")                            -- Rex New Session (plain; ~/bin/rex-session-init asks for a dir)
-rex.bind("cmd+l", "client.navigate.back")                        -- C-b L (last session)
+rex.bind("cmd+l", "last_session")                                 -- C-b L (last session; left shift tap)
 rex.bind("cmd+n", "new_session")                                 -- New Project Session picker
 for i = 1, 9 do
   rex.bind("cmd+" .. i, "goto_session", { index = i })             -- Nth session (tabs: C-b 1..9)

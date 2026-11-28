@@ -3,9 +3,8 @@
 # a brand-new session (first launch of Rex, or "New Session" in cmd+k), show
 # the same "New session" picker as cmd+n (the new_session action in
 # ~/.config/rex/init.lua) and lay this session out as:
-#   left (75%)           this shell, which then starts nvim in the directory
-#   right (25%), top     a shell in the directory
-#   right (25%), bottom  a shell in the directory
+#   window 1   this shell, which then starts nvim in the directory
+#   window 2   a shell in the directory
 # Pick a directory in ~/projects or type a name: a plain name means
 # ~/projects/NAME, and ~/... or /... paths are used as they are. A directory
 # that doesn't exist yet is created. The session is renamed after it.
