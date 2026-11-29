@@ -54,3 +54,55 @@ function! s:FilterQuickfixList(bang, pattern)
 endfunction
 command! -bang -nargs=1 -complete=file QFilter call s:FilterQuickfixList(<bang>0, <q-args>)
 ]])
+
+-- Don't scroll past the end: Neovim lets <C-e>, the mouse wheel and zt scroll
+-- until the last line is at the top. When that leaves empty space below the
+-- last line, scroll back so it sits at the bottom of the window. Counts
+-- wrapped lines and folds (nvim_win_text_height), skips floats and buffers
+-- shorter than the window.
+local function clamp_scroll(win)
+	if not vim.api.nvim_win_is_valid(win) or vim.api.nvim_win_get_config(win).relative ~= "" then
+		return
+	end
+	local buf = vim.api.nvim_win_get_buf(win)
+	if vim.bo[buf].buftype ~= "" then
+		return
+	end
+	local height = vim.api.nvim_win_get_height(win) - (vim.wo[win].winbar ~= "" and 1 or 0)
+	local last = vim.api.nvim_buf_line_count(buf)
+	local top = vim.fn.line("w0", win)
+	local function rows(from) -- screen rows lines from..last take
+		return vim.api.nvim_win_text_height(win, { start_row = from - 1, end_row = last - 1 }).all
+	end
+	if top <= 1 or rows(top) >= height then
+		return
+	end
+	-- the lowest topline that still fills the window
+	local new_top = top
+	while new_top > 1 and rows(new_top - 1) <= height do
+		new_top = new_top - 1
+	end
+	if new_top ~= top then
+		vim.api.nvim_win_call(win, function()
+			vim.fn.winrestview({ topline = new_top })
+		end)
+	end
+end
+
+vim.api.nvim_create_autocmd("WinScrolled", {
+	desc = "Don't scroll past the last line",
+	group = group,
+	callback = function()
+		local any = false
+		for win_id in pairs(vim.v.event) do
+			local win = tonumber(win_id)
+			if win then
+				any = true
+				clamp_scroll(win)
+			end
+		end
+		if not any then -- fired by hand, without window data
+			clamp_scroll(vim.api.nvim_get_current_win())
+		end
+	end,
+})
