@@ -329,9 +329,17 @@ esac
 # with a terminal split beside it.
 # nvim for the editor pane of a Rex session layout: clear the screen and the
 # scrollback first, so Rex has nothing to scroll and shows no scrollbar there.
+# With no arguments it reopens the directory's nvim session if there is one
+# (custom/session.lua saves it per directory as you work), so a project
+# session you closed comes back as you left it.
 nvim-pane() {
   printf '\e[H\e[2J\e[3J'
-  nvim "$@"
+  local session="$HOME/.local/state/nvim/sessions/${PWD//\//%}.vim"
+  if (( $# == 0 )) && [[ -r $session ]]; then
+    nvim -S "${session//\%/\\%}"  # -S runs :source unescaped: % means the current file
+  else
+    nvim "$@"
+  fi
 }
 
 # See ~/bin/rex-session-init.

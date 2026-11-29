@@ -1,11 +1,13 @@
 return {
 	{
 		"zbirenbaum/copilot.lua",
-		equires = {
-			"copilotlsp-nvim/copilot-lsp",
-			init = function()
-				vim.g.copilot_nes_debounce = 500
-			end,
+		dependencies = {
+			{
+				"copilotlsp-nvim/copilot-lsp",
+				init = function()
+					vim.g.copilot_nes_debounce = 500
+				end,
+			},
 		},
 		cmd = "Copilot",
 		event = "BufReadPre",
@@ -148,6 +150,26 @@ return {
 				-- set to 'none' to disable the 'default' preset
 				preset = "super-tab",
 
+				-- Tab: accept a Copilot suggestion if one shows, else super-tab
+				-- (accept the menu item / jump in a snippet / insert a tab).
+				["<Tab>"] = {
+					function()
+						local ok, suggestion = pcall(require, "copilot.suggestion")
+						if ok and suggestion.is_visible() then
+							suggestion.accept()
+							return true
+						end
+					end,
+					function(cmp)
+						if cmp.snippet_active() then
+							return cmp.accept()
+						else
+							return cmp.select_and_accept()
+						end
+					end,
+					"snippet_forward",
+					"fallback",
+				},
 				["<C-j>"] = { "select_next", "fallback" },
 				["<C-k>"] = { "select_prev", "fallback" },
 				["<CR>"] = { "accept", "fallback" },

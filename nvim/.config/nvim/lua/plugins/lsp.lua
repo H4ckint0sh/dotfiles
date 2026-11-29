@@ -10,8 +10,6 @@ return {
 		config = function()
 			-- Load diagnostic configuration
 			require("core.lsp.config")
-			-- Load LSP functions
-			require("core.lsp.functions")
 
 			require("mason").setup({
 				registries = {
@@ -27,7 +25,9 @@ return {
 				},
 			})
 
-			-- Use mason-lspconfig's handlers to apply the on_attach function
+			-- Per-server configs (vim.lsp.config) before mason-lspconfig enables them
+			require("core.lsp")
+
 			require("mason-lspconfig").setup({
 				ensure_installed = {
 					"bashls",
@@ -50,16 +50,13 @@ return {
 						"tsgo", -- deprecated alias of tsc
 					},
 				},
-
-				-- Load LSP configurations using vim.lsp.config API
-				require("core.lsp"),
 			})
 
 			require("mason-tool-installer").setup({
 				ensure_installed = {
 					"prettier",
 					"djlint",
-					"mix",
+					-- mix comes with Elixir, not Mason
 				},
 			})
 		end,

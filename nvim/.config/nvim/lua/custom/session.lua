@@ -78,39 +78,45 @@ end
 -- Create autocommand group for sessions
 local group = vim.api.nvim_create_augroup(("User%s"):format("Sessions"), { clear = true })
 
--- Auto-save session on Vim leave
-vim.api.nvim_create_autocmd({
-	"VimLeavePre",
-}, {
-	group = group,
-	callback = session_save,
-})
-
--- Auto-load session or notify if session exists on UIEnter
-vim.api.nvim_create_autocmd({
-	"UIEnter",
-}, {
+-- Save on leave, and shortly after things change: closing a Rex session kills
+-- nvim, which may not get to VimLeavePre. Keep v:this_session as it was.
+local function save_quietly()
+	local this = vim.v.this_session
+	pcall(session_save)
+	vim.v.this_session = this
+end
+local timer = assert(vim.uv.new_timer())
+vim.api.nvim_create_autocmd(
+	{ "BufEnter", "BufWritePost", "BufDelete", "WinClosed", "TabClosed", "FocusLost" },
+	{
+		group = group,
+		callback = function()
+			-- not before startup is done: a half-loaded session would overwrite the file
+			if vim.v.vim_did_enter == 0 then return end
+			timer:stop()
+			timer:start(1000, 0, vim.schedule_wrap(save_quietly))
+		end,
+	}
+)
+vim.api.nvim_create_autocmd("VimLeavePre", {
 	group = group,
 	callback = function()
-		local path = vim.fn.expand("%") --[[@as string]]
-
-		-- Do not load session if Neovim is opened with arguments or a man page
-		if vim.fn.argc(-1) > 0 or string.match(path, "man://*") then
-			return
-		end
-
-		-- Notify if a matching session is found
-		if session_exists() then
-			Snacks.notifier.notify("Matching session found", "info", { title = "Session" })
-		else
-			Snacks.notifier.notify("No matching session found", "warn", { title = "Session" })
-		end
+		timer:stop()
+		save_quietly()
 	end,
 })
 
--- Create a user command to manually load a session
-vim.api.nvim_create_user_command("SessionLoad", session_load, {
-	desc = "Load a session",
+-- Rex brings nvim back on its own after a restart (custom/rex-resume.lua), and
+-- nvim-pane (~/.zshrc) opens this per-directory session in a new project
+-- session; :SessionLoad loads it by hand.
+vim.api.nvim_create_user_command("SessionLoad", function()
+	if session_exists() then
+		session_load()
+	else
+		Snacks.notifier.notify("No session for " .. vim.fn.getcwd(), "warn", { title = "Session" })
+	end
+end, {
+	desc = "Load the session saved for the current directory",
 })
 
 return {}

@@ -1,12 +1,12 @@
--- Markdown specific settings
-vim.opt.wrap = true -- Wrap text
-vim.opt.breakindent = true -- Match indent on line break
-vim.opt.linebreak = true -- Line break on whole words
+-- Markdown specific settings (buffer/window-local, so other buffers keep nowrap)
+vim.opt_local.wrap = true -- Wrap text
+vim.opt_local.breakindent = true -- Match indent on line break
+vim.opt_local.linebreak = true -- Line break on whole words
 
 -- Allow j/k when navigating wrapped lines
-vim.keymap.set("n", "j", "gj")
-vim.keymap.set("n", "k", "gk")
+vim.keymap.set("n", "j", "gj", { buffer = true })
+vim.keymap.set("n", "k", "gk", { buffer = true })
 
 -- Spell check
-vim.opt.spelllang = "en_us"
-vim.opt.spell = true
+vim.opt_local.spelllang = "en_us"
+vim.opt_local.spell = true

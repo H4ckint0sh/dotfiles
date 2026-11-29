@@ -7,15 +7,32 @@ end
 vim.opt.runtimepath:prepend(lazypath)
 
 require("lazy").setup("plugins", {
+	-- Plugins without event/cmd/ft/keys load at startup. Add a trigger to a
+	-- spec (or `lazy = true`) to defer it.
 	defaults = { lazy = false },
-	checker = { enabled = true },
+	checker = { enabled = true, notify = false }, -- updates show in :Lazy, no popups
+	change_detection = { notify = false },
 	concurrency = 5,
-	debug = false,
 	ui = {
 		border = "rounded",
 		-- The backdrop opacity. 0 is fully opaque, 100 is fully transparent.
 		backdrop = 100,
 	},
+	performance = {
+		rtp = {
+			disabled_plugins = {
+				"gzip",
+				"matchit",
+				"matchparen",
+				"netrwPlugin",
+				"spellfile",
+				"tarPlugin",
+				"tohtml",
+				"tutor",
+				"zipPlugin",
+			},
+		},
+	},
 })
 
-vim.keymap.set("n", "<leader>l", "<cmd>:Lazy<cr>")
+vim.keymap.set("n", "<leader>l", "<cmd>Lazy<cr>")

@@ -10,12 +10,6 @@ vim.lsp.config("*", {
 	capabilities = (function()
 		local capabilities = require("blink.cmp").get_lsp_capabilities()
 
-		-- Improved folding support
-		capabilities.textDocument.foldingRange = {
-			dynamicRegistration = false,
-			lineFoldingOnly = true,
-		}
-
 		-- Enhanced semantic tokens
 		capabilities.textDocument.semanticTokens = {
 			dynamicRegistration = false,
@@ -34,6 +28,12 @@ vim.lsp.config("*", {
 	end)(),
 	on_attach = function(client, bufnr)
 		vim.lsp.inlay_hint.enable(true, { bufnr = bufnr })
+		-- LSP folds replace the treesitter ones (core/autocmds.lua) when the server has them
+		if client:supports_method("textDocument/foldingRange") then
+			for _, win in ipairs(vim.fn.win_findbuf(bufnr)) do
+				vim.wo[win][0].foldexpr = "v:lua.vim.lsp.foldexpr()"
+			end
+		end
 	end,
 })
 

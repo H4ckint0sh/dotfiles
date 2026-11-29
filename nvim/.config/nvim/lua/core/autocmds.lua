@@ -1,41 +1,49 @@
+local group = vim.api.nvim_create_augroup("core_autocmds", { clear = true })
+
 -- Highlight on yank
 vim.api.nvim_create_autocmd("TextYankPost", {
-	group = vim.api.nvim_create_augroup("highlight_yank", { clear = true }),
+	group = group,
 	callback = function()
 		vim.hl.on_yank({ higroup = "TabLineSel", timeout = 200 })
 	end,
 })
 
--- No comment on new line
-vim.api.nvim_create_autocmd("BufEnter", {
-	pattern = "*",
+-- No comment leader on new lines. FileType, not BufEnter: ftplugins add
+-- c/r/o back when they load, and this must only touch the buffer's own value.
+vim.api.nvim_create_autocmd("FileType", {
+	group = group,
 	callback = function()
-		vim.opt.formatoptions:remove("c")
-		vim.opt.formatoptions:remove("r")
-		vim.opt.formatoptions:remove("o")
+		vim.opt_local.formatoptions:remove({ "c", "r", "o" })
 	end,
 })
 
--- open files at the last edit location
-vim.api.nvim_create_autocmd("BufReadPost", {
-	desc = "Open file at the last position it was edited earlier",
-	group = misc_augroup,
-	pattern = "*",
-	command = 'silent! normal! g`"zv',
+-- Spell check only where there's prose (it flags code identifiers otherwise)
+vim.api.nvim_create_autocmd("FileType", {
+	group = group,
+	pattern = { "markdown", "gitcommit", "text", "NeogitCommitMessage" },
+	callback = function()
+		vim.opt_local.spell = true
+	end,
 })
 
+-- Built-in folding: treesitter folds where there's a parser, upgraded to LSP
+-- folds when a server supports them (on_attach in core/lsp/init.lua).
+vim.api.nvim_create_autocmd("FileType", {
+	group = group,
+	callback = function(ev)
+		if pcall(vim.treesitter.get_parser, ev.buf) then
+			vim.wo[0][0].foldmethod = "expr"
+			vim.wo[0][0].foldexpr = "v:lua.vim.treesitter.foldexpr()"
+		end
+	end,
+})
 
-vim.api.nvim_create_user_command( "Ai", function ( opts )
-    local range = ""
-
-    if opts.range > 0 then
-        range = "'<,'>"
-    else
-        range = "%"
-    end
-
-    vim.cmd( string.format( "%sCodeCompanion %s", range, opts.args ) )
-end, { nargs = "*", range = true } )
+-- Open files at the last edit location
+vim.api.nvim_create_autocmd("BufReadPost", {
+	desc = "Open file at the last position it was edited earlier",
+	group = group,
+	command = 'silent! normal! g`"zv',
+})
 
 -- :QFilter pattern   keep quickfix entries whose file name matches pattern
 -- :QFilter! pattern  drop them instead (Vim regex, case-sensitive)
@@ -46,4 +54,3 @@ function! s:FilterQuickfixList(bang, pattern)
 endfunction
 command! -bang -nargs=1 -complete=file QFilter call s:FilterQuickfixList(<bang>0, <q-args>)
 ]])
-

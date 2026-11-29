@@ -23,7 +23,6 @@ return {
 			yaml = { "prettier" },
 			astro = { "prettier" },
 			handlebars = { "djlint" },
-			lua = { "stylua" },
 			toml = { "taplo" },
 		},
 		format_on_save = function(bufnr)
@@ -33,8 +32,7 @@ return {
 			end
 			return {
 				timeout_ms = 500, -- Reduced timeout for faster save response
-				lsp_format = false, -- Explicitly disable LSP formatting to prefer conform
-				lsp_fallback = true,
+				lsp_format = "fallback", -- conform formatters first, LSP when none is set up
 			}
 		end,
 	},
@@ -45,7 +43,7 @@ return {
 		-- Combined and optimized keymap: ASYNC = TRUE is crucial for responsiveness
 		vim.keymap.set({ "n", "v" }, "<leader>F", function()
 			conform.format({
-				lsp_fallback = false,
+				lsp_format = "never",
 				async = true, -- MUST be true to prevent UI freeze
 				timeout_ms = 2000, -- Increased timeout for stability with slow formatters
 			})
@@ -62,6 +60,10 @@ return {
 			desc = "Disable autoformat-on-save",
 			bang = true,
 		})
+		vim.api.nvim_create_user_command("FormatToggle", function()
+			vim.g.disable_autoformat = not vim.g.disable_autoformat
+			vim.notify("Format on save " .. (vim.g.disable_autoformat and "off" or "on"), vim.log.levels.INFO, { title = "Format" })
+		end, { desc = "Toggle autoformat-on-save" })
 		vim.api.nvim_create_user_command("FormatEnable", function()
 			vim.b.disable_autoformat = false
 			vim.g.disable_autoformat = false
@@ -80,7 +82,7 @@ return {
 				}
 			end
 
-			conform.format({ async = true, lsp_fallback = false, range = range })
+			conform.format({ async = true, lsp_format = "never", range = range })
 		end, { range = true })
 	end,
 }

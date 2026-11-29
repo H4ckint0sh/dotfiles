@@ -1,5 +1,4 @@
 local options = {
-	clipboard = "unnamed,unnamedplus", --- Copy-paste between vim and everything else
 	cmdheight = 1, --- Give more space for displaying messages
 	completeopt = "menu,menuone,noselect", --- Better autocompletion
 	emoji = false, --- Fix emoji display
@@ -15,20 +14,15 @@ local options = {
 	scrolloff = 8, --- Always keep space when scrolling to bottom/top edge
 	shiftwidth = 4, --- Change a number of space characters inserted for indentation
 	showtabline = 0, --- Hide tabline
-	spell = true,
-	spelllang = "en_us,sv", -- Replace with your language
+	spelllang = "en_us,sv", --- Languages when spell is on (core/autocmds.lua turns it on for prose)
 	numberwidth = 3, --- Number of digits to display when printing line numbers
 	signcolumn = "yes",
 	smartcase = true, --- Uses case in search
-	jumpoptions = "", -- Jump to a newly closed buffer or open it
-	smartindent = true, --- Makes indenting smart
-	smarttab = false, --- Makes tabbing smarter will realize you have 4 vs 4
 	softtabstop = 4, --- Insert 4 spaces for a tab
 	splitright = true, --- Vertical splits will automatically be to the right
 	winborder = "rounded", --- Borders for windows
 	tabstop = 4, --- Insert 4 spaces for a tab
 	termguicolors = true, --- Correct terminal colors
-	viminfo = "'1000", --- Increase the size of file history
 	wildignore = "*node_modules/**", --- Don't search inside Node.js modules (works for gutentag)
 	path = ",,,**", --- Allow find commnnd to search in nested files
 	wrap = false, --- Display long lines as just one line
@@ -43,22 +37,23 @@ local options = {
 	undoreload = 10000, -- Save more lines for undo
 
 	timeoutlen = 300, --- Faster completion (cannot be lower than 200 because then commenting doesn't work)
-	updatetime = 100, --- Faster completon
+	updatetime = 250, --- CursorHold delay (LSP highlights, diagnostics float)
 	conceallevel = 2,
 	concealcursor = "", --- Set to an empty string to expand tailwind class when on cursorline
 	cursorline = true,
 	cursorlineopt = "number,line",
-	encoding = "utf-8", --- The encoding displayed
 	errorbells = false, --- Disables sound effect for errors
 	fileencoding = "utf-8", --- The encoding written to file
 	incsearch = true, --- Start searching before pressing enter
 	showmode = false, --- Don't show things like -- INSERT -- anymore
 	inccommand = "split", -- Show what is changing shen substituting
-	foldlevel = 99,
 	foldopen = "insert,mark,search,tag", --Which commands to open a fold
 	fillchars = [[eob: ,fold: ,foldopen:,foldsep: ,foldclose:]],
-	foldlevelstart = 99, -- Start with all folds closed.
-	-- foldtext = "v:lua.require('util.fold').foldLines()",
+	foldlevel = 99, -- Start with all folds open
+	foldlevelstart = 99,
+	foldcolumn = "1",
+	foldtext = "", -- Fold line shows its first line with syntax highlighting
+	jumpoptions = "stack,view", -- Jumplist works like browser history and keeps the view
 	autoread = true, -- disable neovim generating a swapfile and showing the error
 }
 local globals = {
@@ -67,6 +62,12 @@ local globals = {
 }
 
 vim.opt.shortmess:append("c")
+
+-- Syncing with the system clipboard calls pbcopy/pbpaste; set it after
+-- startup so it doesn't slow nvim down. (unnamedplus is enough on macOS.)
+vim.schedule(function()
+	vim.opt.clipboard = "unnamedplus"
+end)
 vim.opt.fillchars:append("stl: ")
 
 for k, v in pairs(options) do
