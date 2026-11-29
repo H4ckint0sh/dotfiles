@@ -44,6 +44,20 @@ end)
 if not ok then
   rex.log('warn', 'rex-navigator not loaded: ' .. tostring(err))
 end
+
+-- ============================================================================
+-- Program resume: what comes back after the Rex server restarts
+-- ============================================================================
+-- Claude Code: built-in rule; its SessionStart hook (`rex skill setup`) reports
+-- `claude --resume <id>`. Run Claude in its own pane: inside nvim's :terminal
+-- its report never reaches Rex.
+-- nvim: ~/.config/nvim/lua/custom/rex-resume.lua saves a session per pane and
+-- reports `nvim -S <file>`; trust only session files in that one directory,
+-- since -S runs the file as a script.
+-- Debug from a pane: rex block call -b "$REX_BLOCK" program_resume_records
+rex.set("resume.trust.nvim", {
+  command = { "nvim", "-S", rex.match.under(HOME .. "/.local/state/nvim/rex-resume") },
+})
 -- ============================================================================
 -- Helpers
 -- ============================================================================
@@ -80,11 +94,20 @@ local function popup(ctx, argv, opts)
         label = opts.label,
         options = {
           command = argv,
+          cwd = opts.cwd,
           path_prepend = { BIN, "/opt/homebrew/bin" },
         },
       },
     },
   })
+end
+
+-- The first block (leftmost/topmost) of a layout node.
+local function first_block(node)
+  while node.split do
+    node = node.split.before
+  end
+  return node.block_id
 end
 
 -- Foreground process of a block: { name = "zsh", pid = 123, cwd = "..." }.
@@ -98,6 +121,157 @@ local function foreground(ctx)
   })
   return p and p.foreground
 end
+
+-- lazygit (cmd+g) in a floating pane over 90% of the window, started in the
+-- focused pane's working directory (nvim's or the shell's); closes when
+-- lazygit quits and focus goes back to where it was opened from.
+-- `rex do lazygit cwd=DIR` picks the directory.
+rex.action({
+  name = "lazygit",
+  title = "Lazygit (floating)",
+  args = { cwd = "string?" },
+  run = function(ctx, args)
+    local fg = foreground(ctx)
+    local cwd = args.cwd or (fg and fg.cwd)
+    return popup(ctx, { "lazygit" }, { bounds = { 0.05, 0.05, 0.9, 0.9 }, cwd = cwd, label = "lazygit" })
+  end,
+})
+
+-- Scratch terminal (cmd+j): one floating shell per session. The first press
+-- opens it in the focused pane's directory; after that cmd+j hides it
+-- (minimized, so the shell and whatever runs in it keep going) and shows it
+-- again. It's gone only when its shell exits.
+local SCRATCH = "scratch"
+local scratch_return = {} -- session_id -> block to focus when scratch hides
+
+local function find_scratch(session_id)
+  local view = rex.call("session.view", { session_id = session_id })
+  for _, w in ipairs((view and view.windows) or {}) do
+    for _, layer in ipairs(w.layers or {}) do
+      if layer.kind == "floating" then
+        for _, b in ipairs(layer.blocks or {}) do
+          if b.label == SCRATCH then
+            return layer, b.block_id, w
+          end
+        end
+      end
+    end
+  end
+end
+
+rex.action({
+  name = "scratch",
+  title = "Scratch terminal (toggle)",
+  run = function(ctx)
+    local sid = ctx.session_id
+    if not sid then return end
+    local layer, block, window = find_scratch(sid)
+    if not layer then
+      scratch_return[sid] = ctx.block_id
+      local fg = foreground(ctx)
+      return rex.call("session.new_layer", {
+        session_id = sid,
+        bounds = { 0.1, 0.1, 0.8, 0.8 },
+        focus = true,
+        layout = { block = { flavor = SHELL, label = SCRATCH,
+          options = { cwd = fg and fg.cwd, path_prepend = { BIN, "/opt/homebrew/bin" } } } },
+      })
+    end
+    if layer.state == "minimized" or ctx.block_id ~= block then
+      if ctx.block_id ~= block then scratch_return[sid] = ctx.block_id end
+      return rex.call("session.set_layer_state", {
+        session_id = sid, layer_id = layer.layer_id, state = "normal", focus = true,
+      })
+    end
+    -- visible and focused: hide it and go back to where it was opened from
+    rex.call("session.set_layer_state", { session_id = sid, layer_id = layer.layer_id, state = "minimized" })
+    local back = scratch_return[sid]
+    if not back then
+      local tiled = window and window.layers and window.layers[1]
+      back = tiled and tiled.layout and first_block(tiled.layout)
+    end
+    if back then
+      rex.call("session.focus_block", { session_id = sid, block_id = back })
+    end
+  end,
+})
+
+-- Claude pane: Claude Code in a pane right of nvim, 1/4 of the width. Every
+-- project session gets one (new_session). cmd+z hides it (zooms the editor)
+-- and shows it again; in a window without one it opens one. Claude runs in a
+-- shell, so quitting it leaves you at a prompt in the pane. After a Rex server
+-- restart Claude comes back in the same conversation (Program Resume).
+-- A closed session has no resume record, so a new Claude pane continues the
+-- directory's most recent conversation (a new one when it has none).
+local CLAUDE = "claude"
+-- typed into a login shell so claude gets your PATH and env (the leading
+-- space keeps it out of the shell history)
+local CLAUDE_INPUT = " claude --continue\n"
+local CLAUDE_RATIO = 0.75 -- the editor's share of the width
+
+-- Split a Claude pane off the right of `anchor`, in `cwd`. Returns its block id.
+local function add_claude(sid, anchor, cwd)
+  local b = rex.call("session.new_block", {
+    session_id = sid,
+    flavor = SHELL,
+    label = CLAUDE,
+    options = { cwd = cwd, initial_input = CLAUDE_INPUT },
+  })
+  rex.call("session.move_block", {
+    session_id = sid, block_id = b.block_id, anchor_block_id = anchor,
+    direction = "horizontal", side = "after", ratio = CLAUDE_RATIO,
+  })
+  return b.block_id
+end
+
+-- The tiled layer of the window that holds `block`, and that window.
+local function tiled_of(sid, block)
+  local view = rex.call("session.view", { session_id = sid })
+  for _, w in ipairs((view and view.windows) or {}) do
+    for _, layer in ipairs(w.layers or {}) do
+      for _, b in ipairs(layer.blocks or {}) do
+        if b.block_id == block then
+          for _, l in ipairs(w.layers) do
+            if l.kind == "tiled" then return l, w end
+          end
+        end
+      end
+    end
+  end
+end
+
+rex.action({
+  name = "claude_pane",
+  title = "Claude pane (toggle)",
+  description = "Hide or show the Claude Code pane right of the editor; opens one if the window has none",
+  keywords = "claude agent ai pane toggle hide",
+  run = function(ctx)
+    local sid = ctx.session_id
+    if not (sid and ctx.block_id) then return end
+    local tiled, window = tiled_of(sid, ctx.block_id)
+    if not tiled then return end
+    local claude, editor
+    for _, b in ipairs(tiled.blocks or {}) do
+      if b.label == CLAUDE then claude = claude or b.block_id
+      else editor = editor or b.block_id end
+    end
+    if not claude then
+      local fg = foreground(ctx)
+      local anchor = editor or first_block(tiled.layout)
+      local id = add_claude(sid, anchor, fg and fg.cwd)
+      return rex.call("session.focus_block", { session_id = sid, block_id = id })
+    end
+    if window.tiled_zoomed_block_id and window.tiled_zoomed_block_id ~= claude then
+      -- hidden: show it and go to it
+      rex.call("session.zoom_block", { session_id = sid, block_id = window.tiled_zoomed_block_id, zoom = false })
+      return rex.call("session.focus_block", { session_id = sid, block_id = claude })
+    end
+    if editor then
+      -- shown: zoom the editor over it (Claude keeps running)
+      rex.call("session.zoom_block", { session_id = sid, block_id = editor, zoom = true })
+    end
+  end,
+})
 
 -- Same test as tmux.conf's is_vim_or_fzf: any running process on the pane's
 -- tty that is vim/nvim or fzf. Checking the whole tty (not just the foreground
@@ -126,13 +300,6 @@ end
 -- the nearest split around the focused pane. left/up move it left/up,
 -- right/down move it right/down, like tmux resize-pane.
 local RESIZE_STEP = 0.01 -- fraction of the split's size per key press
-
-local function first_block(node)
-  while node.split do
-    node = node.split.before
-  end
-  return node.block_id
-end
 
 -- The innermost split of the given direction that contains block.
 local function find_split(node, block, direction)
@@ -178,36 +345,86 @@ rex.action({
   end,
 })
 
--- Close sessions from a list (the old `k` picker's ctrl-d). Rex's own
--- session switcher (cmd+k) has no close key: what you type there filters.
--- Tick the sessions to close, then press Close.
-local function picked_ids(result)
-  if type(result) == "string" then
-    return { result }
-  elseif type(result) == "table" then
-    return result.ids or (result.id and { result.id }) or result
+-- Close sessions (cmd+s): Rex's own session switcher (cmd+k) has no close key.
+-- Pick a session to close it; the list comes back so you can close more, Esc
+-- ends. "Close all sessions…" asks first. When the last session goes, Rex
+-- opens a new one with the cmd+n picker (~/bin/rex-session-init).
+-- Also the "Close session…" row of the cmd+n picker (new_session).
+local function close_sessions(ctx)
+  do
+    local function sessions()
+      local r = rex.call("session.list", {})
+      return (r and r.sessions) or {}
+    end
+    -- closing the session this runs in ends the action, so it always goes last
+    local function close_current()
+      for _, s in ipairs(sessions()) do
+        if s.session_id ~= ctx.session_id then
+          rex.client.queue("session.select", { session_id = s.session_id })
+          break
+        end
+      end
+      rex.call("session.destroy", { session_id = ctx.session_id })
+    end
+    while true do
+      local list = sessions()
+      if #list == 0 then return end
+      local items = {}
+      for i, s in ipairs(list) do
+        local current = s.session_id == ctx.session_id
+        table.insert(items, {
+          id = s.session_id,
+          title = s.label,
+          subtitle = current and "current session" or nil,
+          icon = "terminal",
+          detail = i <= 9 and ("⌘" .. i) or nil,
+        })
+      end
+      table.insert(items, {
+        id = "close_all", title = "Close all sessions…",
+        subtitle = #list .. " open · asks first", icon = "star",
+      })
+      local choice = rex.ui.pick({
+        title = "Close session",
+        placeholder = "Pick a session to close (Esc: done)",
+        confirm = "Close",
+        items = items,
+      })
+      if type(choice) ~= "string" then return end
+      if choice == "close_all" then
+        local sure = rex.ui.pick({
+          title = "Close all " .. #list .. " sessions?",
+          confirm = "Choose",
+          items = {
+            { id = "no", title = "No, keep them" },
+            { id = "yes", title = "Yes, close every session", subtitle = "Rex then opens a new one with the cmd+n picker" },
+          },
+        })
+        if sure == "yes" then
+          for _, s in ipairs(list) do
+            if s.session_id ~= ctx.session_id then
+              rex.call("session.destroy", { session_id = s.session_id })
+            end
+          end
+          if ctx.session_id then rex.call("session.destroy", { session_id = ctx.session_id }) end
+          return { closed = #list }
+        end
+      elseif choice == ctx.session_id then
+        close_current()
+        return { closed = choice }
+      elseif choice:match("^session:") then
+        rex.call("session.destroy", { session_id = choice })
+      end
+    end
   end
-  return {}
 end
 
 rex.action({
   name = "close_sessions",
   title = "Close Sessions...",
-  run = function(ctx)
-    local items = {}
-    for _, s in ipairs(rex.call("session.list", {}).sessions or {}) do
-      table.insert(items, {
-        id = s.session_id,
-        title = s.label,
-        icon = "terminal",
-        detail = s.session_id == ctx.session_id and "current" or nil,
-      })
-    end
-    local result = rex.ui.pick({ title = "Close sessions", confirm = "Close", multiple = true, items = items })
-    for _, id in ipairs(picked_ids(result)) do
-      rex.call("session.destroy", { session_id = id })
-    end
-  end,
+  description = "Close a session, or all of them",
+  keywords = "session close kill quit destroy all",
+  run = close_sessions,
 })
 
 -- tmux.conf: bind -n C-q if-shell "$is_vim_or_fzf" 'send-keys C-q' 'kill-pane'
@@ -226,18 +443,21 @@ rex.action({
 -- ============================================================================
 -- Sessions: Rex's built-in session management
 --   cmd+n            New Project Session: a Rex picker of ~/projects (or type
---                    a name), then window 1: nvim, window 2: a shell
---                    ("Close a session…" there closes the one you pick)
+--                    a name), then nvim with a Claude pane on its right (cmd+z
+--                    hides/shows it); cmd+j toggles the
+--                    session's floating scratch shell
+--   cmd+s            Close a session, or all of them (close_sessions)
 --   cmd+k            Rex session switcher (its "New Session" uses the flow below)
---   cmd+ctrl+n       Rex's plain New Session. ~/bin/rex-session-init, run from
---                    ~/.zshrc when a shell is the only pane of a new session,
---                    asks for a directory with fzf and builds the same layout.
+--   cmd+ctrl+n       Same picker as cmd+n. Rex's "New Session" (cmd+k menu)
+--                    makes an empty session whose shell runs ~/bin/rex-session-init
+--                    from ~/.zshrc, which shows this picker too.
 -- ============================================================================
 
 -- New project session (cmd+n): pick a directory in ~/projects or type a name
 -- (a plain name means ~/projects/NAME, ~/... and /... are used as they are;
 -- a missing directory is created), then open a session named after it:
---   window 1: nvim (full size)   window 2: a shell
+-- nvim with Claude Code right of it (1/4 width, cmd+z hides/shows it); the
+-- session's shell is the cmd+j scratch terminal.
 -- `rex do new_session dir=NAME` does the same without the prompt.
 -- With here=true it lays out the calling session instead of making a new one
 -- and leaves starting nvim to the caller: ~/bin/rex-session-init runs it this
@@ -321,51 +541,48 @@ rex.action({
 rex.action({
   name = "new_session",
   title = "New Project Session",
-  description = "Pick or type a project directory and open nvim in one window and a shell in another",
+  description = "Pick or type a project directory and open nvim + Claude in it (cmd+z: hide Claude, cmd+j: scratch shell)",
   keywords = "project session new directory folder nvim",
   args = { dir = "string?", here = "boolean?" },
   run = function(ctx, args)
     local dir = args.dir and resolve_dir(args.dir)
     if not dir then
       local choice, why
-      -- "Close a session…" closes the one you pick, then this picker comes back
-      repeat
-      -- open sessions first (● and numbered like cmd+1..9), then the
-      -- projects that have no open session; picking an open one switches to it
-      local items = {}
-      local open = {}
+      -- Laid out like Rex's cmd+k switcher, as far as rex.ui.pick allows (no
+      -- separators or checkmark icon): open sessions first, ✓ on the current
+      -- one and ⌘N on the right (cmd+1..9); picking one switches to it. Then
+      -- the projects with no open session, to start a new one.
+      local items, open = {}, {}
       for i, s in ipairs(list_sessions()) do
-        open[s.label] = true
         if not (args.here and s.session_id == ctx.session_id) then
-          local key = i <= 9 and ("⌘" .. i) or nil
-          local current = (not args.here and s.session_id == ctx.session_id)
+          open[s.label] = true
+          local current = s.session_id == ctx.session_id
           table.insert(items, {
             id = s.session_id,
-            title = "● " .. s.label,
-            subtitle = current and "open · current session" or "open session",
-            icon = "terminal",
-            detail = current and key and (key .. "  current") or (current and "current") or key,
+            -- U+2003 (em space) stands in for the ✓ so the names line up
+            title = (current and "✓ " or "\226\128\131") .. s.label,
+            detail = i <= 9 and ("⌘" .. i) or nil,
           })
         end
       end
-      if not open[".dotfiles"] then
-        table.insert(items, { id = HOME .. "/.dotfiles", title = ".dotfiles", subtitle = "~/.dotfiles", icon = "gear" })
-      end
+      -- no close key per row in rex.ui.pick: this row opens the cmd+s picker
       if next(open) ~= nil then
-        table.insert(items, { id = "close_one", title = "Close a session…", subtitle = "pick which one to close", icon = "star" })
+        table.insert(items, { id = "close", title = "Close session…", icon = "star", detail = "⌘S" })
       end
-      table.insert(items, { id = "close_all", title = "Close all sessions", subtitle = "asks first", icon = "star" })
+      if not open[".dotfiles"] then
+        table.insert(items, { id = HOME .. "/.dotfiles", title = ".dotfiles", subtitle = "new session", icon = "gear" })
+      end
       for _, path in ipairs(project_dirs()) do
         local title = path:match("([^/]+)$")
         if not open[title] then
-          table.insert(items, { id = path, title = title, icon = "folder" })
+          table.insert(items, { id = path, title = title, subtitle = "new session", icon = "folder" })
         end
       end
       -- at app launch the shell can ask before the window is ready for prompts
       for _ = 1, 20 do
         choice, why = rex.ui.pick({
           title = "Sessions",
-          placeholder = "Open a session or project, or type a name to create one in ~/projects",
+          placeholder = "Filter or create...",
           confirm = "Open",
           items = items,
           allow_other = true,
@@ -377,60 +594,7 @@ rex.action({
         if why ~= "cancelled" then rex.log("warn", "new_session: " .. tostring(why)) end
         return { cancelled = why }
       end
-      if choice == "close_all" then
-        local sessions = list_sessions()
-        local sure = rex.ui.pick({
-          title = "Close all " .. #sessions .. " sessions?",
-          confirm = "Choose",
-          items = {
-            { id = "no", title = "No, keep them" },
-            { id = "yes", title = "Yes, close every session", subtitle = "Rex then opens a new one with this picker" },
-          },
-        })
-        if sure ~= "yes" then return end
-        -- the session this ran from goes last, so the action isn't cut short
-        for _, sess in ipairs(sessions) do
-          if sess.session_id ~= ctx.session_id then
-            rex.call("session.destroy", { session_id = sess.session_id })
-          end
-        end
-        if ctx.session_id then rex.call("session.destroy", { session_id = ctx.session_id }) end
-        return { closed = #sessions }
-      end
-      if choice == "close_one" then
-        local list = {}
-        for _, sess in ipairs(list_sessions()) do
-          if not (args.here and sess.session_id == ctx.session_id) then
-            local current = sess.session_id == ctx.session_id
-            table.insert(list, {
-              id = sess.session_id,
-              title = sess.label,
-              subtitle = current and "current session" or nil,
-              icon = "terminal",
-            })
-          end
-        end
-        local victim = rex.ui.pick({
-          title = "Close which session?",
-          placeholder = "The session you pick is closed (Esc goes back)",
-          confirm = "Close",
-          items = list,
-        })
-        if type(victim) == "string" and victim == ctx.session_id then
-          -- closing the session this runs in ends the action: switch first
-          for _, sess in ipairs(list_sessions()) do
-            if sess.session_id ~= ctx.session_id then
-              rex.client.queue("session.select", { session_id = sess.session_id })
-              break
-            end
-          end
-          rex.call("session.destroy", { session_id = ctx.session_id })
-          return { closed = victim }
-        elseif type(victim) == "string" and victim:match("^session:") then
-          rex.call("session.destroy", { session_id = victim })
-        end
-      end
-      until choice ~= "close_one"
+      if choice == "close" then return close_sessions(ctx) end
       if type(choice) == "string" and choice:match("^session:") then
         if choice == ctx.session_id then return { session_id = choice } end
         rex.client.queue("session.select", { session_id = choice })
@@ -481,11 +645,9 @@ rex.action({
       if window then
         rex.call("session.set_window_label", { session_id = sid, window_id = window.window_id, label = name })
       end
-      local ok, err = rex.call("session.new_window", {
-        session_id = sid, window_label = "shell", focus = false, layout = shell({}),
-      })
-      if not ok then error("new_session: " .. tostring(err), 0) end
       mark_named(sid)
+      add_claude(sid, ctx.block_id, dir)
+      rex.call("session.focus_block", { session_id = sid, block_id = ctx.block_id })
       return { session_id = sid, dir = dir }
     end
     local r, err = rex.call("session.create", {
@@ -496,13 +658,19 @@ rex.action({
           -- nvim is typed into a login shell so it gets your PATH and env;
           -- nvim-pane (~/.zshrc) clears the scrollback first: no Rex scrollbar
           -- (the leading space keeps it out of the shell history)
-          layout = shell({ initial_input = " nvim-pane\n" }),
+          -- and Claude Code right of it (labelled, so cmd+z finds it)
+          layout = rex.layout.horizontal(CLAUDE_RATIO,
+            shell({ initial_input = " nvim-pane\n" }),
+            { block = { flavor = SHELL, label = CLAUDE, options = { cwd = dir, initial_input = CLAUDE_INPUT } } }),
         },
-        { window_label = "shell", layout = shell({}) },
       },
     })
     if not r then error("new_session: " .. tostring(err), 0) end
     mark_named(r.session_id)
+    local w = r.initial_windows and r.initial_windows[1]
+    if w and w.block_ids and w.block_ids[1] then
+      rex.call("session.focus_block", { session_id = r.session_id, block_id = w.block_ids[1] })
+    end
     rex.client.queue("session.select", { session_id = r.session_id })
     -- cmd+n from the empty session Rex opened at launch: it's not needed
     if ctx.session_id and is_blank_session(ctx.session_id) then
@@ -740,17 +908,19 @@ end
 rex.bind("cmd+alt+left", "client.tab.previous")                 -- C-b p
 rex.bind("cmd+alt+right", "client.tab.next")                     -- C-b n
 -- cmd+k: Rex's session switcher (Rex default, not rebound)
-rex.bind("cmd+shift+k", "close_sessions")                         -- pick sessions to close
-rex.bind("cmd+ctrl+n", "session.new")                            -- Rex New Session (plain; ~/bin/rex-session-init asks for a dir)
+rex.bind("cmd+s", "close_sessions")                               -- close a session, or all of them
+rex.bind("cmd+ctrl+n", "new_session")                            -- same picker as cmd+n (the cmd+k "New Session" item shows this key)
 rex.bind("cmd+l", "last_session")                                 -- C-b L (last session; left shift tap)
 rex.bind("cmd+n", "new_session")                                 -- New Project Session picker
 for i = 1, 9 do
   rex.bind("cmd+" .. i, "goto_session", { index = i })             -- Nth session (tabs: C-b 1..9)
 end
 rex.bind("cmd+shift+n", "pane.split", { direction = "right" })   -- C-b %
-rex.bind("cmd+s", "pane.go_to")                                  -- C-b s
+-- cmd+s was pane.go_to: still on C-b s and C-b w
 rex.bind("cmd+i", "cheat_sheet")                                 -- C-b i
-rex.bind("cmd+z", "pane.zoom")                                   -- C-b z
+rex.bind("cmd+g", "lazygit")                                     -- floating lazygit
+rex.bind("cmd+j", "scratch")                                     -- toggle the session's scratch shell
+rex.bind("cmd+z", "claude_pane")                                 -- hide/show the Claude pane (zoom: C-b z)
 rex.bind("cmd+o", "pane.focus_next")                             -- C-b o
 rex.bind("cmd+r", "client.config.reload")                        -- C-b r / ghostty reload_config
 for _, dir in ipairs({ "left", "right", "up", "down" }) do
