@@ -2,9 +2,8 @@
 # Run from ~/.zshrc in every Rex terminal. When this shell is the only pane of
 # a brand-new session (first launch of Rex, or "New Session" in cmd+k), show
 # the same "New session" picker as cmd+n (the new_session action in
-# ~/.config/rex/init.lua) and lay this session out as:
-#   window 1   this shell, which then starts nvim in the directory
-#   window 2   a shell in the directory
+# ~/.config/rex/init.lua) and make this shell start nvim in the directory.
+# A shell is one cmd+j away (the session's floating scratch terminal).
 # Pick a directory in ~/projects or type a name: a plain name means
 # ~/projects/NAME, and ~/... or /... paths are used as they are. A directory
 # that doesn't exist yet is created. The session is renamed after it.
@@ -31,6 +30,16 @@ fresh=$(jq -r --arg b "$REX_BLOCK" '
     and $blocks[0].block_id == $b and $blocks[0].label == "shell"
 ' <<<"$json")
 [[ $fresh == true ]] || { note "not fresh: $(jq -c '[.windows[].layers[].blocks[] | .label]' <<<"$json")"; exit 1; }
+# A session that was already named (new_session or the zsh naming hook) isn't
+# new: it's one the Rex server restored after a restart, whose pane is resuming
+# its program (Program Resume) or coming back as a plain shell.
+# The zsh naming hook runs earlier in ~/.zshrc and marks a brand-new session
+# with $HOME's name (it starts in ~), so that mark doesn't count as named
+# (same rule as is_blank_session in init.lua).
+mark_file=$HOME/.cache/rex/session-names/${REX_SESSION#session:}
+if [[ -s $mark_file && "$(<"$mark_file")" != "${HOME##*/}" ]]; then
+  note "restored, already named"; exit 1
+fi
 
 # Waits until the picker is answered; prints {"session_id":..., "dir":...},
 # or nothing when it was cancelled.
