@@ -164,9 +164,7 @@ return {
 			win = {
 				list = {
 					keys = {
-						["<ESC>"] = function()
-							vim.cmd("TmuxNavigateRight")
-						end,
+						["<ESC>"] = "close",
 					},
 				},
 			},
