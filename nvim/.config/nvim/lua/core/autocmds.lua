@@ -1,5 +1,16 @@
 local group = vim.api.nvim_create_augroup("core_autocmds", { clear = true })
 
+-- Per-project shada (scopes jumplist, oldfiles, marks to project root)
+vim.api.nvim_create_autocmd("VimEnter", {
+	group = group,
+	callback = function()
+		local root = vim.fs.root(0, { ".git", ".hg", ".svn" }) or vim.uv.cwd()
+		local shadafile = root .. "/.nvim-shada"
+		vim.opt.shadafile = shadafile
+		vim.cmd("rshada!")
+	end,
+})
+
 -- Highlight on yank
 vim.api.nvim_create_autocmd("TextYankPost", {
 	group = group,
