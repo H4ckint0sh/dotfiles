@@ -109,9 +109,9 @@ vim.diagnostic.config({
 		-- prefix = "icons", -- TODO: nvim 0.10.0
 	},
 	float = { header = "", source = true },
-	virtual_text = true,
+	virtual_text = { current_line = true }, -- Only show on current line
 	virtual_lines = false,
-	update_in_insert = true,
+	update_in_insert = false, -- Don't update diagnostics in insert mode
 	severity_sort = true,
 	underline = false, -- use custom diagnostic handler instead to filter for which diagnostics to show an underline
 })
@@ -148,32 +148,8 @@ end, { desc = "Next warning" })
 -- Disable LSP logging
 vim.lsp.log.set_level("off")
 
-local group = vim.api.nvim_create_augroup("OoO", {})
-
-local function au(typ, pattern, cmdOrFn)
-	if type(cmdOrFn) == "function" then
-		vim.api.nvim_create_autocmd(typ, { pattern = pattern, callback = cmdOrFn, group = group })
-	else
-		vim.api.nvim_create_autocmd(typ, { pattern = pattern, command = cmdOrFn, group = group })
-	end
-end
-
-au({ "CursorHold", "InsertLeave" }, nil, function()
-	local opts = {
-		focusable = false,
-		scope = "cursor",
-		close_events = { "BufLeave", "CursorMoved", "InsertEnter" },
-	}
-	vim.diagnostic.open_float(nil, opts)
-end)
-
-au("InsertEnter", nil, function()
-	vim.diagnostic.enable(false)
-end)
-
-au("InsertLeave", nil, function()
-	vim.diagnostic.enable(true)
-end)
+-- Removed CursorHold autocmd that opened diagnostic floats (caused lag on scroll)
+-- Removed InsertEnter/InsertLeave diagnostic toggle (handled by virtual_text.current_line)
 
 -- UI
 

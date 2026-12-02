@@ -40,7 +40,7 @@ return {
 			git = {
 				patterns = { "GitSigns" },
 			},
-			refresh = 50,
+			refresh = 200, -- reduce refresh rate (was 50ms)
 		},
 		words = { enabled = true },
 		lazygit = {

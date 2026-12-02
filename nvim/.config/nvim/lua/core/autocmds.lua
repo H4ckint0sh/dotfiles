@@ -7,7 +7,8 @@ vim.api.nvim_create_autocmd("VimEnter", {
 		local root = vim.fs.root(0, { ".git", ".hg", ".svn" }) or vim.uv.cwd()
 		local shadafile = root .. "/.nvim-shada"
 		vim.opt.shadafile = shadafile
-		vim.cmd("rshada!")
+		-- Read existing shada if it exists (suppress error on first run)
+		pcall(vim.cmd, "rshada!")
 	end,
 })
 

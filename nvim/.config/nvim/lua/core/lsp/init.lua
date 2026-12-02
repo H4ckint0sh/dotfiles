@@ -10,23 +10,17 @@ vim.lsp.config("*", {
 	capabilities = (function()
 		local capabilities = require("blink.cmp").get_lsp_capabilities()
 
-		-- Enhanced semantic tokens
-		capabilities.textDocument.semanticTokens = {
-			dynamicRegistration = false,
-			formats = { "relative" },
-			multilineTokenSupport = true,
-			overlappingTokenSupport = true,
-			requests = {
-				range = true,
-				full = { delta = true },
-			},
-			tokenModifiers = {},
-			tokenTypes = {},
-		}
+		-- Disable semantic tokens (causes lag on large files)
+		capabilities.textDocument.semanticTokens = nil
 
 		return capabilities
 	end)(),
 	on_attach = function(client, bufnr)
+		-- Skip heavy features for large files
+		if vim.b[bufnr].large_file then
+			return
+		end
+
 		vim.lsp.inlay_hint.enable(true, { bufnr = bufnr })
 		-- LSP folds replace the treesitter ones (core/autocmds.lua) when the server has them
 		if client:supports_method("textDocument/foldingRange") then
