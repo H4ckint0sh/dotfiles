@@ -159,6 +159,95 @@ local function find_scratch(session_id)
   end
 end
 
+-- Detect the appropriate dev server command for a project directory.
+-- Returns the command string (e.g., "npm run dev", "cargo run") or nil if none detected.
+local function detect_dev_command(dir)
+  local checks = {
+    -- Node.js projects (check package.json first for scripts)
+    {
+      file = "package.json",
+      detect = function(content)
+        local scripts = content:match('"scripts"%s*:%s*({[^}]+})')
+        if scripts then
+          if scripts:match('"dev"%s*:') then return "npm run dev" end
+          if scripts:match('"start"%s*:') then return "npm run start" end
+          if scripts:match('"serve"%s*:') then return "npm run serve" end
+        end
+        return "npm run dev"
+      end
+    },
+    -- Rust projects
+    { file = "Cargo.toml", detect = function(_) return "cargo run" end },
+    -- Go projects
+    { file = "go.mod", detect = function(_) return "go run ." end },
+    -- Python projects (pyproject.toml)
+    {
+      file = "pyproject.toml",
+      detect = function(content)
+        if content:match("fastapi") or content:match("uvicorn") then
+          return "uvicorn main:app --reload"
+        end
+        if content:match("flask") then
+          return "flask run --debug"
+        end
+        return "python main.py"
+      end
+    },
+    -- Python projects (requirements.txt)
+    { file = "requirements.txt", detect = function(_) return "python main.py" end },
+    -- Deno projects
+    {
+      file = "deno.json",
+      detect = function(content)
+        if content:match('"dev"%s*:') then return "deno task dev" end
+        return "deno run --watch main.ts"
+      end
+    },
+    -- Bun projects
+    { file = "bun.lockb", detect = function(_) return "bun run dev" end },
+    -- pnpm projects
+    { file = "pnpm-lock.yaml", detect = function(_) return "pnpm run dev" end },
+    -- Yarn projects
+    { file = "yarn.lock", detect = function(_) return "yarn run dev" end },
+  }
+
+  for _, check in ipairs(checks) do
+    local path = dir .. "/" .. check.file
+    local r = rex.exec({ "/bin/cat", path }, { timeout = 2 })
+    if r and r.ok and r.stdout and r.stdout ~= "" then
+      local cmd = check.detect(r.stdout)
+      if cmd then return cmd end
+    end
+  end
+
+  return nil
+end
+
+-- Get the project directory for a session by looking at the editor pane's cwd
+local function get_project_dir(session_id)
+  local view = rex.call("session.view", { session_id = session_id })
+  if not (view and view.windows) then return nil end
+  for _, w in ipairs(view.windows) do
+    for _, layer in ipairs(w.layers or {}) do
+      if layer.kind == "tiled" then
+        for _, b in ipairs(layer.blocks or {}) do
+          -- Find the editor pane (not claude, not scratch)
+          if b.label and b.label ~= CLAUDE and b.label ~= SCRATCH then
+            local p = rex.call("com.superlogical.terminal.process", {
+              session_id = session_id,
+              block_id = b.block_id,
+            })
+            if p and p.foreground and p.foreground.cwd then
+              return p.foreground.cwd
+            end
+          end
+        end
+      end
+    end
+  end
+  return nil
+end
+
 rex.action({
   name = "scratch",
   title = "Scratch terminal (toggle)",
@@ -169,12 +258,25 @@ rex.action({
     if not layer then
       scratch_return[sid] = ctx.block_id
       local fg = foreground(ctx)
+      local cwd = fg and fg.cwd
+
+      -- Detect dev command for this project
+      local dev_cmd = nil
+      if cwd then
+        dev_cmd = detect_dev_command(cwd)
+      end
+
+      local initial_input = ""
+      if dev_cmd then
+        initial_input = " " .. dev_cmd .. "\n"
+      end
+
       return rex.call("session.new_layer", {
         session_id = sid,
         bounds = { 0.1, 0.1, 0.8, 0.8 },
         focus = true,
         layout = { block = { flavor = SHELL, label = SCRATCH,
-          options = { cwd = fg and fg.cwd, path_prepend = { BIN, "/opt/homebrew/bin" } } } },
+          options = { cwd = cwd, initial_input = initial_input, path_prepend = { BIN, "/opt/homebrew/bin" } } } },
       })
     end
     if layer.state == "minimized" or ctx.block_id ~= block then
@@ -637,6 +739,9 @@ rex.action({
         HOME .. "/.cache/rex/session-names", name, (session_id:gsub("^session:", "")) })
     end
 
+    -- Detect dev server command for this project (returned for info, scratch action will use it)
+    local dev_cmd = detect_dev_command(dir)
+
     if args.here and ctx.session_id and ctx.block_id then
       local sid = ctx.session_id
       rex.call("session.set_label", { session_id = sid, label = name })
@@ -648,8 +753,10 @@ rex.action({
       mark_named(sid)
       add_claude(sid, ctx.block_id, dir)
       rex.call("session.focus_block", { session_id = sid, block_id = ctx.block_id })
-      return { session_id = sid, dir = dir }
+      return { session_id = sid, dir = dir, dev_cmd = dev_cmd }
     end
+
+    -- Build layout: editor (left) | claude (right)
     local r, err = rex.call("session.create", {
       label = name,
       initial_windows = {
@@ -667,6 +774,7 @@ rex.action({
     })
     if not r then error("new_session: " .. tostring(err), 0) end
     mark_named(r.session_id)
+
     local w = r.initial_windows and r.initial_windows[1]
     if w and w.block_ids and w.block_ids[1] then
       rex.call("session.focus_block", { session_id = r.session_id, block_id = w.block_ids[1] })
@@ -676,7 +784,7 @@ rex.action({
     if ctx.session_id and is_blank_session(ctx.session_id) then
       rex.call("session.destroy", { session_id = ctx.session_id })
     end
-    return { session_id = r.session_id, dir = dir }
+    return { session_id = r.session_id, dir = dir, dev_cmd = dev_cmd }
   end,
 })
 
