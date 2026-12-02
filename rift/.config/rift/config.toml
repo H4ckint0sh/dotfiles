@@ -26,7 +26,7 @@ focus_follows_mouse = false
 # after-startup-command
 # Rift runs these without a shell, so wrap shell syntax in sh -c
 run_on_start = [
-  "/bin/sh -c 'open -a Zed; open -a \"Microsoft Teams\"; open -a Firefox; open -a \"Microsoft Outlook\"'",
+  "/bin/sh -c 'open -a Rex; open -a \"Microsoft Teams\"; open -a Firefox; open -a \"Microsoft Outlook\"'",
 ]
 
 hot_reload = true
@@ -127,6 +127,7 @@ app_rules = [
   { app_id = "com.usebruno.app", workspace = "B", focus = true }, # Bruno
   { app_id = "com.hnc.Discord", workspace = "D", focus = true },
   { app_id = "com.electron.dockerdesktop", workspace = "D", focus = true },
+  { app_id = "com.superlogical.rex", workspace = "E", focus = true },
   { app_id = "dev.zed.Zed", workspace = "E", focus = true },
   # layout floating
   { app_id = "com.apple.systempreferences", floating = true },
