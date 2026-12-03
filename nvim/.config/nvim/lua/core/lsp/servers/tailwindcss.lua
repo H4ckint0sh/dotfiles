@@ -1,5 +1,11 @@
 -- Configure tailwindcss with Neovim 0.11 API
 vim.lsp.config.tailwindcss = {
+  -- Pin to fnm default node: projects with old .nvmrc (e.g. Node 12) crash the server
+  cmd = {
+    vim.fn.expand("~/.local/share/fnm/aliases/default/bin/node"),
+    vim.fn.stdpath("data") .. "/mason/packages/tailwindcss-language-server/node_modules/@tailwindcss/language-server/bin/tailwindcss-language-server",
+    "--stdio",
+  },
   capabilities = (function()
     local capabilities = require('blink.cmp').get_lsp_capabilities()
     capabilities.textDocument.completion.completionItem.snippetSupport = true
