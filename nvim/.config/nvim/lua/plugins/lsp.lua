@@ -39,7 +39,7 @@ return {
 					"lua_ls",
 					"tailwindcss",
 					"tsc", -- TypeScript 7 native (Go) language server
-					"ts_ls", -- for older projects tsc can't handle (core/lsp/servers/ts_legacy.lua)
+					"vtsls", -- for older projects tsc can't handle (core/lsp/servers/ts_legacy.lua)
 					"astro",
 					"emmet_language_server",
 					"svelte",
@@ -48,6 +48,7 @@ return {
 					exclude = {
 						"emmet_language_server",
 						"tsgo", -- deprecated alias of tsc
+						"ts_ls", -- replaced by vtsls
 					},
 				},
 			})

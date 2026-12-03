@@ -1,5 +1,10 @@
+-- fnm switches `node` per project (.nvmrc), so in an old project it can be
+-- Node 12, too old to run the language servers. Start them with fnm's default.
+local default_node = vim.fn.expand("~/.local/share/fnm/aliases/default/bin")
+
 -- Setup default configs for all LSP clients
 vim.lsp.config("*", {
+	cmd_env = vim.fn.isdirectory(default_node) == 1 and { PATH = default_node .. ":" .. vim.env.PATH } or nil,
 	handlers = {
 		-- (vim.lsp.with was removed in Neovim 0.13)
 		["textDocument/signatureHelp"] = function(err, result, ctx, config)
@@ -52,7 +57,7 @@ require("core.lsp.servers.graphql")
 require("core.lsp.servers.prismals")
 require("core.lsp.servers.denols")
 require("core.lsp.servers.tsc")
-require("core.lsp.servers.ts_ls") -- older projects tsc can't handle
+require("core.lsp.servers.vtsls") -- older projects tsc can't handle
 require("core.lsp.servers.elixirls")
 
 -- Note: Server enabling is now handled by mason-lspconfig's automatic_enable feature

@@ -2,7 +2,7 @@
 -- tsc (TypeScript 7) removed tsconfig options that older projects still use,
 -- such as "baseUrl" (imports like `from 'types'` then fail with "Cannot find
 -- module"). Projects whose tsconfig.json/jsconfig.json uses a removed option
--- get ts_ls (typescript-language-server with the project's own TypeScript);
+-- get vtsls (bundled TypeScript 5);
 -- every other project gets tsc.
 local M = {}
 
