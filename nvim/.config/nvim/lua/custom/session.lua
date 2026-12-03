@@ -106,9 +106,21 @@ vim.api.nvim_create_autocmd("VimLeavePre", {
 	end,
 })
 
--- Rex brings nvim back on its own after a restart (custom/rex-resume.lua), and
--- nvim-pane (~/.zshrc) opens this per-directory session in a new project
--- session; :SessionLoad loads it by hand.
+-- Plain `nvim` (no files, no -S, not reading stdin) reopens this directory's
+-- session. nvim-pane (~/.zshrc) and Rex resume pass -S, so they skip this.
+local read_stdin = false
+vim.api.nvim_create_autocmd("StdinReadPre", { group = group, callback = function() read_stdin = true end })
+vim.api.nvim_create_autocmd("VimEnter", {
+	group = group,
+	nested = true, -- let the session's buffers fire BufRead/FileType
+	callback = function()
+		if vim.fn.argc(-1) == 0 and vim.v.this_session == "" and not read_stdin and session_exists() then
+			session_load()
+		end
+	end,
+})
+
+-- :SessionLoad loads it by hand.
 vim.api.nvim_create_user_command("SessionLoad", function()
 	if session_exists() then
 		session_load()
