@@ -8,7 +8,7 @@ return {
 			{ "<leader>mc", function() require("peek").close() end, desc = "Markdown Preview Close" },
 		},
 		opts = {
-			auto_load = true,
+			auto_load = false, -- only open via <leader>mp
 			close_on_bdelete = true,
 			syntax = true,
 			theme = "dark",
@@ -17,13 +17,5 @@ return {
 			filetype = { "markdown" },
 			throttle = 100,
 		},
-	},
-	{
-		"MeanderingProgrammer/render-markdown.nvim",
-		dependencies = { "nvim-treesitter/nvim-treesitter", "nvim-tree/nvim-web-devicons" },
-		opts = {
-			file_types = { "markdown", "Avante" },
-		},
-		ft = { "markdown", "Avante" },
 	},
 }
