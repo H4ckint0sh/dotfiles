@@ -2,6 +2,10 @@
 -- Node 12, too old to run the language servers. Start them with fnm's default.
 local default_node = vim.fn.expand("~/.local/share/fnm/aliases/default/bin")
 
+-- Nvim colors LSP color names (tailwind classes) with a background by default;
+-- nvim-highlight-colors already shows a swatch (plugins/color-highlights.lua).
+vim.lsp.document_color.enable(false)
+
 -- Setup default configs for all LSP clients
 vim.lsp.config("*", {
 	cmd_env = vim.fn.isdirectory(default_node) == 1 and { PATH = default_node .. ":" .. vim.env.PATH } or nil,
