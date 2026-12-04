@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Puts Rift's workspaces on whatever displays are connected: the built-in
+# display first, then the others left to right (as arranged in System
+# Settings > Displays), by UUID, not by name:
+#   1 display:  everything on it
+#   2 displays: C X on the 1st, the rest on the 2nd
+#   3 displays: C X on the 1st, B M Z on the 2nd, the rest on the 3rd
+# It sets virtual_workspaces.workspace_rules live (by display UUID; the config
+# file is not changed), which moves the workspaces right away.
+#   rift-displays          apply once
+#   rift-displays watch    re-apply when displays change (macOS display events, via
+#                          rift-display-events.swift) or Rift's config reloads
+#                          (started by run_on_start in ~/.config/rift/config.toml)
+#   rift-displays rotate   next order of the external displays (hyper+p); the built-in
+#                          one keeps C X. Remembered per display count.
+export PATH="/opt/homebrew/bin:$PATH"
+state="$HOME/.local/state/rift-displays"
+mkdir -p "$state"
+
+# Orders for n displays; with the built-in display (always first) only the rest move.
+perms() {
+  if [[ $2 == builtin ]]; then
+    case $1 in 3) printf '%s\n' "0 1 2" "0 2 1" ;; 2) echo "0 1" ;; *) echo "0" ;; esac
+    return
+  fi
+  case $1 in
+    1) echo "0" ;;
+    2) printf '%s\n' "0 1" "1 0" ;;
+    *) printf '%s\n' "0 1 2" "0 2 1" "1 0 2" "1 2 0" "2 0 1" "2 1 0" ;;
+  esac
+}
+
+# Displays as JSON [{uuid, name}]: built-in first, then left to right (top to bottom for ties).
+displays() { rift-cli query displays 2>/dev/null | jq -c 'sort_by((.name | test("Built-in") | not), .frame.origin.x, .frame.origin.y) | map({uuid, name})'; }
+kind() { jq -r 'if any(.[]; .name | test("Built-in")) then "builtin" else "external" end' <<<"$1"; }
+
+# The chosen order: "0 2 1" puts the 2nd group (B M Z) on the 3rd display of displays().
+order() {
+  local n=$1 k=$2 i
+  i=$(cat "$state/order-$n-$k" 2>/dev/null || echo 0)
+  perms "$n" "$k" | sed -n "$((i % $(perms "$n" "$k" | wc -l) + 1))p"
+}
+
+# workspace_rules for the displays in $1 (JSON from displays()).
+rules() {
+  local ds=$1 n
+  n=$(jq length <<<"$ds"); (( n > 3 )) && n=3
+  jq -c --argjson o "[$(order "$n" "$(kind "$ds")" | tr ' ' ,)]" --argjson n "$n" '
+    . as $d
+    | def to(g): $d[$o[g]].uuid;
+      ["C","X","B","E","D","M","Y","Z"]
+      | map({workspace: ., display:
+          (if $n == 1 then to(0)
+           elif . == "C" or . == "X" then to(0)
+           elif $n == 2 then to(1)
+           elif . == "B" or . == "M" or . == "Z" then to(1)
+           else to(2) end)})' <<<"$ds"
+}
+
+apply() {
+  local ds want have
+  ds=$(displays) || return 1
+  [[ -n $ds && $ds != "[]" ]] || return 1
+  want=$(rules "$ds" | jq -cS .)
+  have=$(rift-cli execute config get 2>/dev/null | jq -cS '.virtual_workspaces.workspace_rules')
+  [[ $want == "$have" ]] && return 0
+  rift-cli execute config set virtual_workspaces.workspace_rules "$want" >/dev/null
+}
+
+log() { echo "$(date '+%F %T') $*" >>"$state/events.log"; tail -n 200 "$state/events.log" >"$state/events.tmp" && mv "$state/events.tmp" "$state/events.log"; }
+
+case ${1:-apply} in
+  apply) apply ;;
+  display-event)
+    # From rift-display-events: macOS now has $2 displays. Rift catches up a bit
+    # later, so wait (up to 10s) until it reports the same count, then apply.
+    want=$2 got=
+    for _ in {1..20}; do
+      got=$(rift-cli query displays 2>/dev/null | jq length)
+      [[ $got == "$want" ]] && break
+      sleep 0.5
+    done
+    if apply; then log "display event: macOS $want, Rift $got -> applied"; else log "display event: macOS $want, Rift $got -> apply failed"; fi
+    ;;
+  watch)
+    # Re-apply when Rift reloads its config (subscriptions end with Rift, so
+    # register on every start) ...
+    self="$HOME/bin/rift-displays"
+    rift-cli subscribe list-cli 2>/dev/null | grep -q "$self" ||
+      rift-cli subscribe cli --event config_changed --command "$self" --args apply >/dev/null
+    apply
+    # ... and when macOS reconfigures displays (one listener, kept across Rift restarts).
+    pidfile="$state/watch.pid"
+    if [[ -f $pidfile ]] && kill -0 "$(cat "$pidfile")" 2>/dev/null; then exit 0; fi
+    src="$(dirname "$(realpath "$0")")/rift-display-events.swift"
+    bin="$state/rift-display-events"
+    if [[ ! -x $bin || $src -nt $bin ]]; then
+      swiftc -O -o "$bin" "$src" || { echo "rift-displays: can't build $src" >&2; exit 1; }
+    fi
+    echo $$ >"$pidfile"
+    exec "$bin" "$self" display-event
+    ;;
+  rotate)
+    ds=$(displays) || exit 1
+    n=$(jq length <<<"$ds"); (( n > 3 )) && n=3; k=$(kind "$ds")
+    i=$(cat "$state/order-$n-$k" 2>/dev/null || echo 0)
+    echo $(( (i + 1) % $(perms "$n" "$k" | wc -l) )) >"$state/order-$n-$k"
+    apply
+    msg=$(rules "$ds" | jq -r --argjson d "$ds" '
+      group_by(.display) | map((.[0].display as $u | $d | map(.uuid) | index($u)) as $i
+        | {i: $i, t: "\($d[$i].name): \(map(.workspace) | join(" "))"}) | sort_by(.i) | map(.t) | join("  |  ")')
+    osascript -e "display notification \"$msg\" with title \"Rift displays\""
+    ;;
+  *) echo "usage: rift-displays [apply|watch|rotate]" >&2; exit 2 ;;
+esac

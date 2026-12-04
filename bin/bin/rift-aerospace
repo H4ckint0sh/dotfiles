@@ -3,6 +3,9 @@
 #   rift-aerospace tiles         alt-space: 'layout tiles horizontal vertical'
 #   rift-aerospace accordion     alt-comma: 'layout accordion horizontal vertical'
 #   rift-aerospace close-others  service backspace: 'close-all-windows-but-current'
+#   rift-aerospace move N        alt-shift-<ws>: move the focused window to workspace N, follow it
+#                                and keep it focused (Rift's follow focuses the workspace's old window)
+#   rift-aerospace cycle [-r]    hyper+o: next (-r: previous) layout on the focused workspace
 # tiles/accordion switch the focused workspace to that layout, or flip its
 # orientation when it already uses it (like AeroSpace).
 export PATH="/opt/homebrew/bin:$PATH"
@@ -24,5 +27,19 @@ case $1 in
     focused '.windows[] | select(.is_focused | not) | .window_server_id' |
       while read -r id; do rift-cli execute window close --window-id "$id"; done
     ;;
-  *) echo "usage: rift-aerospace tiles|accordion|close-others" >&2; exit 2 ;;
+  move)
+    id=$(rift-cli query workspaces | jq -c '[.[].windows[] | select(.is_focused)][0].id // empty')
+    rift-cli execute workspace move-window "$2" --follow
+    [[ -n $id ]] && rift-cli execute window focus --window-id "$id"
+    ;;
+  cycle)
+    modes=(traditional bsp master_stack scrolling stack floating)
+    step=1; [[ $2 == -r ]] && step=$(( ${#modes[@]} - 1 ))
+    cur=$(focused .layout_mode) i=0
+    for j in "${!modes[@]}"; do [[ ${modes[j]} == "$cur" ]] && i=$j; done
+    next=${modes[(i + step) % ${#modes[@]}]}
+    rift-cli execute workspace set-layout "$next"
+    osascript -e "display notification \"$next\" with title \"Rift layout\""
+    ;;
+  *) echo "usage: rift-aerospace tiles|accordion|close-others|move N|cycle [-r]" >&2; exit 2 ;;
 esac

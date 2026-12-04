@@ -27,6 +27,8 @@ focus_follows_mouse = false
 # Rift runs these without a shell, so wrap shell syntax in sh -c
 run_on_start = [
   "/bin/sh -c 'open -a Rex; open -a \"Microsoft Teams\"; open -a Firefox; open -a \"Microsoft Outlook\"'",
+  # workspaces follow the connected displays by position (overrides workspace_rules below)
+  "/bin/sh -c 'exec \"$HOME/bin/rift-displays\" watch'",
 ]
 
 hot_reload = true
@@ -103,17 +105,7 @@ default_workspace = 0
 workspace_auto_back_and_forth = false
 prevent_wrapping = true
 
-# [workspace-to-monitor-force-assignment]
-workspace_rules = [
-  { workspace = "C", display = ["Built-in Retina Display"] },
-  { workspace = "X", display = ["Built-in Retina Display"] },
-  { workspace = "B", display = ["U32J59x", "DELL U2723QE (2)", "Built-in Retina Display"] },
-  { workspace = "E", display = ["U32J59x", "DELL U2723QE (1)", "Built-in Retina Display"] },
-  { workspace = "D", display = ["U32J59x", "DELL U2723QE (1)", "Built-in Retina Display"] },
-  { workspace = "M", display = ["U32J59x", "DELL U2723QE (2)", "Built-in Retina Display"] },
-  { workspace = "Y", display = ["U32J59x", "DELL U2723QE (1)", "Built-in Retina Display"] },
-  { workspace = "Z", display = ["U32J59x", "DELL U2723QE (2)", "Built-in Retina Display"] },
-]
+# [workspace-to-monitor-force-assignment]: set at runtime by ~/bin/rift-displays (run_on_start)
 
 # [[on-window-detected]]
 # focus = true: when the app opens a window, switch to its workspace (and display) and focus it
@@ -169,14 +161,15 @@ app_rules = [
 "hyper + Z" = { switch_to_workspace = 7 }
 
 # ['move-node-to-workspace C', 'workspace C']
-"main_shift + C" = { move_window_to_workspace = { workspace = 0, follow = true } }
-"main_shift + X" = { move_window_to_workspace = { workspace = 1, follow = true } }
-"main_shift + B" = { move_window_to_workspace = { workspace = 2, follow = true } }
-"main_shift + E" = { move_window_to_workspace = { workspace = 3, follow = true } }
-"main_shift + D" = { move_window_to_workspace = { workspace = 4, follow = true } }
-"main_shift + M" = { move_window_to_workspace = { workspace = 5, follow = true } }
-"main_shift + Y" = { move_window_to_workspace = { workspace = 6, follow = true } }
-"main_shift + Z" = { move_window_to_workspace = { workspace = 7, follow = true } }
+# move + follow, then focus the moved window (Rift alone focuses the old one there)
+"main_shift + C" = { exec = ["/bin/bash", "-c", "exec \"$HOME/bin/rift-aerospace\" move 0"] }
+"main_shift + X" = { exec = ["/bin/bash", "-c", "exec \"$HOME/bin/rift-aerospace\" move 1"] }
+"main_shift + B" = { exec = ["/bin/bash", "-c", "exec \"$HOME/bin/rift-aerospace\" move 2"] }
+"main_shift + E" = { exec = ["/bin/bash", "-c", "exec \"$HOME/bin/rift-aerospace\" move 3"] }
+"main_shift + D" = { exec = ["/bin/bash", "-c", "exec \"$HOME/bin/rift-aerospace\" move 4"] }
+"main_shift + M" = { exec = ["/bin/bash", "-c", "exec \"$HOME/bin/rift-aerospace\" move 5"] }
+"main_shift + Y" = { exec = ["/bin/bash", "-c", "exec \"$HOME/bin/rift-aerospace\" move 6"] }
+"main_shift + Z" = { exec = ["/bin/bash", "-c", "exec \"$HOME/bin/rift-aerospace\" move 7"] }
 
 # alt-shift-f = 'fullscreen'
 "main_shift + F" = "toggle_fullscreen"
@@ -186,6 +179,9 @@ app_rules = [
 # alt-tab = 'workspace-back-and-forth'
 "main + Tab" = "switch_to_last_workspace"
 # alt-shift-tab = 'move-workspace-to-monitor --wrap-around next'
+# cycle all layouts (traditional, bsp, master_stack, scrolling, stack, floating)
+"hyper + P" = { exec = ["/bin/bash", "-c", "exec \"$HOME/bin/rift-displays\" rotate"] }
+"hyper + O" = { exec = ["/bin/bash", "-c", "exec \"$HOME/bin/rift-aerospace\" cycle"] }
 "main_shift + Tab" = { move_workspace_to_display = { selector = "right", wrap_around = true } }
 
 # modes
