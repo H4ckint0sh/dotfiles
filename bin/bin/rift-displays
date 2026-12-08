@@ -61,10 +61,32 @@ apply() {
   local ds want have
   ds=$(displays) || return 1
   [[ -n $ds && $ds != "[]" ]] || return 1
-  want=$(rules "$ds" | jq -cS .)
+  want=$(rules "$ds" | jq -c .)
   have=$(rift-cli execute config get 2>/dev/null | jq -cS '.virtual_workspaces.workspace_rules')
-  [[ $want == "$have" ]] && return 0
-  rift-cli execute config set virtual_workspaces.workspace_rules "$want" >/dev/null
+  if [[ $(jq -cS . <<<"$want") != "$have" ]]; then
+    rift-cli execute config set virtual_workspaces.workspace_rules "$want" >/dev/null || return 1
+  fi
+  show_assigned "$want"
+}
+
+# Moving workspaces away can leave a display showing one that isn't its own, like the
+# empty "Workspace 1" Rift makes for a display it had none for. Show the display's first
+# assigned workspace instead, then give focus back.
+show_assigned() {
+  local ws fix focused i
+  ws=$(rift-cli query workspaces 2>/dev/null) || return 0
+  fix=$(jq -r --argjson r "$1" '
+    . as $ws
+    | ($r | group_by(.display) | map({d: .[0].display, names: map(.workspace)}))[]
+    | .d as $d | .names as $names
+    | ([$ws[] | select(.is_active and .display_uuid == $d) | .name][0]) as $n
+    | select(($names | index($n)) == null)
+    | first($ws[] | select(.name == $names[0])) | .index' <<<"$ws")
+  [[ -n $fix ]] || return 0
+  focused=$(jq -r --argjson r "$1" '.[] | select(.is_focused) | .name as $n | select([$r[].workspace] | index($n)) | .index' <<<"$ws")
+  for i in $fix; do rift-cli execute workspace switch "$i" >/dev/null; done
+  [[ -n $focused ]] && rift-cli execute workspace switch "$focused" >/dev/null
+  return 0
 }
 
 log() { echo "$(date '+%F %T') $*" >>"$state/events.log"; tail -n 200 "$state/events.log" >"$state/events.tmp" && mv "$state/events.tmp" "$state/events.log"; }
@@ -90,14 +112,15 @@ case ${1:-apply} in
       rift-cli subscribe cli --event config_changed --command "$self" --args apply >/dev/null
     apply
     # ... and when macOS reconfigures displays (one listener, kept across Rift restarts).
-    pidfile="$state/watch.pid"
-    if [[ -f $pidfile ]] && kill -0 "$(cat "$pidfile")" 2>/dev/null; then exit 0; fi
+    # Look for the process itself: a saved pid can belong to another process after a reboot.
     src="$(dirname "$(realpath "$0")")/rift-display-events.swift"
     bin="$state/rift-display-events"
+    pgrep -f "^$bin " >/dev/null && exit 0
+    rm -f "$state/watch.pid" # from older versions
     if [[ ! -x $bin || $src -nt $bin ]]; then
       swiftc -O -o "$bin" "$src" || { echo "rift-displays: can't build $src" >&2; exit 1; }
     fi
-    echo $$ >"$pidfile"
+    log "watch: started"
     exec "$bin" "$self" display-event
     ;;
   rotate)
