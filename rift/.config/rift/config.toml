@@ -89,7 +89,8 @@ enabled = false
 
 [settings.drag_drop]
 enabled = true
-modifier = "Meta"
+# not cmd: Rift takes cmd+click for moving windows, so links in Rex/Zed/browsers stop opening
+modifier = "fn"
 preview = true
 
 # ============================================================================
