@@ -973,10 +973,11 @@ end
 -- Vim aware (like vim-tmux-navigator): when nvim runs in the pane, the key goes on to nvim
 -- as ctrl+<key>; nvim moves between its splits and calls `rex focus <dir>`
 -- at the edge (rex-navigator.nvim, nvim/.config/nvim/lua/plugins/rex-navigator.lua).
+-- fzf (also fzf-tab completion) gets the keys too, for ctrl+j/k up and down its list.
 local IS_NVIM = [[
 tty=$(ps -o tty= -p "$1" 2>/dev/null | tr -d ' ')
 [ -n "$tty" ] || exit 1
-ps -o state= -o comm= -t "$tty" | grep -iqE '^[^TXZ ]+ +(\S+/)?n?vim$'
+ps -o state= -o comm= -t "$tty" | grep -iqE '^[^TXZ ]+ +(\S+/)?(n?vim|fzf)$'
 ]]
 
 local function nvim_running(ctx)
@@ -991,7 +992,7 @@ end
 for key, dir in pairs({ h = "left", j = "down", k = "up", l = "right" }) do
   rex.action({
     name = "navigate_" .. dir,
-    title = "Focus Pane " .. dir .. " (vim aware)",
+    title = "Focus Pane " .. dir .. " (vim and fzf aware)",
     run = function(ctx)
       if nvim_running(ctx) then
         rex.client.queue("pane.send_key", { key = "ctrl+" .. key }) -- send_key skips Rex bindings, so no loop
