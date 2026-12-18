@@ -122,21 +122,6 @@ local function foreground(ctx)
   return p and p.foreground
 end
 
--- lazygit (cmd+g) in a floating pane over 90% of the window, started in the
--- focused pane's working directory (nvim's or the shell's); closes when
--- lazygit quits and focus goes back to where it was opened from.
--- `rex do lazygit cwd=DIR` picks the directory.
-rex.action({
-  name = "lazygit",
-  title = "Lazygit (floating)",
-  args = { cwd = "string?" },
-  run = function(ctx, args)
-    local fg = foreground(ctx)
-    local cwd = args.cwd or (fg and fg.cwd)
-    return popup(ctx, { "lazygit" }, { bounds = { 0.05, 0.05, 0.9, 0.9 }, cwd = cwd, label = "lazygit" })
-  end,
-})
-
 -- Scratch terminal (cmd+j): one floating shell per session. The first press
 -- opens it in the focused pane's directory; after that cmd+j hides it
 -- (minimized, so the shell and whatever runs in it keep going) and shows it
@@ -144,19 +129,24 @@ rex.action({
 local SCRATCH = "scratch"
 local scratch_return = {} -- session_id -> block to focus when scratch hides
 
-local function find_scratch(session_id)
+-- The session's floating block labelled `label`: its layer, block id and window.
+local function find_floating(session_id, label)
   local view = rex.call("session.view", { session_id = session_id })
   for _, w in ipairs((view and view.windows) or {}) do
     for _, layer in ipairs(w.layers or {}) do
       if layer.kind == "floating" then
         for _, b in ipairs(layer.blocks or {}) do
-          if b.label == SCRATCH then
+          if b.label == label then
             return layer, b.block_id, w
           end
         end
       end
     end
   end
+end
+
+local function find_scratch(session_id)
+  return find_floating(session_id, SCRATCH)
 end
 
 -- Detect the appropriate dev server command for a project directory.
@@ -247,6 +237,30 @@ local function get_project_dir(session_id)
   end
   return nil
 end
+
+-- lazygit (cmd+g) in a floating pane over 90% of the window, started in the
+-- focused pane's working directory (nvim's or the shell's); closes when
+-- lazygit quits and focus goes back to where it was opened from.
+-- If the session already has one open, cmd+g goes to that one instead.
+-- `rex do lazygit cwd=DIR` picks the directory.
+rex.action({
+  name = "lazygit",
+  title = "Lazygit (floating)",
+  args = { cwd = "string?" },
+  run = function(ctx, args)
+    local layer, block
+    if ctx.session_id then layer, block = find_floating(ctx.session_id, "lazygit") end
+    if layer then
+      rex.call("session.set_layer_state", {
+        session_id = ctx.session_id, layer_id = layer.layer_id, state = "normal", focus = true,
+      })
+      return rex.call("session.focus_block", { session_id = ctx.session_id, block_id = block })
+    end
+    local fg = foreground(ctx)
+    local cwd = args.cwd or (fg and fg.cwd)
+    return popup(ctx, { "lazygit" }, { bounds = { 0.05, 0.05, 0.9, 0.9 }, cwd = cwd, label = "lazygit" })
+  end,
+})
 
 rex.action({
   name = "scratch",
